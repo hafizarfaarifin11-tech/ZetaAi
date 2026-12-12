@@ -1,0 +1,74 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Projek di-upload dalam bentuk ZIP mentah, jadi diekstrak dulu di sini.
+      # Kalau tidak ada ZIP, workflow memakai file projek yang ada di repo.
+      - name: Ekstrak ZIP projek
+        run: |
+          set -e
+
+          ZIP_FILE=$(find . -maxdepth 3 -type f -iname "ZetaAI*.zip" -not -path "./.git/*" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
+          fi
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Ditemukan ZIP: $ZIP_FILE"
+            mkdir -p _project
+            unzip -q -o "$ZIP_FILE" -d _project
+            SETTINGS=$(find _project -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) -not -path "*/__MACOSX/*" | head -n 1)
+          else
+            echo "Tidak ada ZIP, memakai file projek di repo."
+            SETTINGS=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) -not -path "./.git/*" | head -n 1)
+          fi
+
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::settings.gradle(.kts) tidak ditemukan. Pastikan ZIP berisi projek Android."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(cd "$(dirname "$SETTINGS")" && pwd)
+          echo "Folder projek: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          ls -la "$PROJECT_DIR"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          # Opsional: kalau secret ini diisi, nilainya dipakai menggantikan key di build.gradle.kts
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZetaAI-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          
